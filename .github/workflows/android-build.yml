@@ -26,7 +26,7 @@ jobs:
           distribution: 'zulu'
           java-version: 21
 
-      - name: Extract Project Zip & Full Cleanup
+      - name: Extract Project Zip & Clean Build Artifacts Only
         run: |
           if [ -f "Project.zip" ]; then
             unzip -o Project.zip
@@ -36,60 +36,65 @@ jobs:
 
           TARGET_DIR=$(dirname $(find . -name "package.json" -not -path "*/node_modules/*" | head -n 1))
           echo "TARGET_DIR=$TARGET_DIR" >> $GITHUB_ENV
-          
-          cd "$TARGET_DIR"
-          rm -rf node_modules package-lock.json yarn.lock bun.lockb dist build .vite android
 
-      - name: Install Project Dependencies & Missing Bindings
+          cd "$TARGET_DIR"
+          rm -rf node_modules package-lock.json yarn.lock bun.lockb dist build .vite
+
+      - name: Install Project Dependencies & Capacitor
         run: |
           cd ${{ env.TARGET_DIR }}
           npm install --legacy-peer-deps
           npm install react-is lucide-react clsx tailwind-merge @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
 
-      - name: Fix Vite Workbox Config & Build Web App
+      - name: Ensure Logo Export, Fix Workbox & Build Web App
         run: |
           cd ${{ env.TARGET_DIR }}
-          
+
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const logoPath = path.join(process.cwd(), "src", "companyLogo.ts");
+            let current = fs.existsSync(logoPath) ? fs.readFileSync(logoPath, "utf8").trim() : "";
+            if (!current.includes("COMPANY_LOGO_BASE64")) {
+              const nextContent = (current ? current + "\n" : "") + "export const COMPANY_LOGO_BASE64 = \"\";\n";
+              fs.writeFileSync(logoPath, nextContent, "utf8");
+            }
+          '
+
           find . -maxdepth 3 -name "vite.config.*" -exec node -e '
             const fs = require("fs");
             const file = process.argv[1];
             let content = fs.readFileSync(file, "utf8");
-            
+
             content = content.replace(/\*\s*1024\s*\*\s*1024[^\n]*/g, "");
             content = content.replace(/maximumFileSizeToCacheInBytes:[^\n]*/g, "");
-            
+
             if (content.includes("workbox:")) {
               content = content.replace(/workbox:\s*\{/, "workbox: {\n      maximumFileSizeToCacheInBytes: 15000000,");
             } else if (content.includes("VitePWA({")) {
               content = content.replace(/VitePWA\(\{/, "VitePWA({\n    workbox: { maximumFileSizeToCacheInBytes: 15000000 },");
             }
-            
+
             fs.writeFileSync(file, content);
           ' {} \;
 
           NODE_OPTIONS="--experimental-global-webcrypto" npm run build
 
-      - name: Generate Fresh Android Project & Sync
+      - name: Sync Existing Android Project
         run: |
           cd ${{ env.TARGET_DIR }}
-          npx cap init "World of Elites Accounts" "com.yaser.app" --web-dir dist || true
-          npx cap add android
+          if [ ! -d "android" ]; then
+            npx cap init "World of Elites Accounts" "com.worldofelites.accounts" --web-dir dist || true
+            npx cap add android
+          fi
           npx cap sync android
 
-      - name: Create & Force Consistent Signing Config
+      - name: Create Consistent Debug Keystore
         run: |
           cd ${{ env.TARGET_DIR }}/android/app
-          keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" || true
-          cd ..
-          node -e '
-            const fs = require("fs");
-            let c = fs.readFileSync("app/build.gradle", "utf8");
-            if (!c.includes("signingConfigs")) {
-              c = c.replace("buildTypes {", "signingConfigs { debug { storeFile file(\"debug.keystore\"); storePassword \"android\"; keyAlias \"androiddebugkey\"; keyPassword \"android\" } }\nbuildTypes {");
-              c = c.replace(/buildTypes\s*\{\s*debug\s*\{/, "buildTypes {\n    debug {\n    signingConfig signingConfigs.debug");
-              fs.writeFileSync("app/build.gradle", c, "utf8");
-            }
-          '
+          if [ ! -f "debug.keystore" ]; then
+            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=World of Elites,O=World of Elites,C=YE"
+          fi
 
       - name: Setup Gradle 8.13
         uses: gradle/actions/setup-gradle@v3
@@ -102,7 +107,7 @@ jobs:
           cd ${{ env.TARGET_DIR }}/android
           ./gradlew wrapper --gradle-version 8.13
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --no-parallel -Dorg.gradle.jvmargs="-Xmx3072m"
+          ./gradlew clean assembleDebug --no-daemon --no-parallel -Dorg.gradle.jvmargs="-Xmx3072m"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
