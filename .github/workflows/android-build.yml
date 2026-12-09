@@ -98,45 +98,49 @@ jobs:
         run: |
           cd ${{ env.TARGET_DIR }}/android/app
 
-          # فك تشفير ملف Keystore الثابت من Secret
           echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > woe-release.jks
-
-          # التحقق من صحة ملف Keystore
           keytool -list -keystore woe-release.jks -storepass "$KEYSTORE_PASSWORD" > /dev/null
 
-          # تحديث build.gradle لاستخدام المفتاح الثابت في debug و release
-          node -e '
-            const fs = require("fs");
-            const gradlePath = "build.gradle";
-            let gradle = fs.readFileSync(gradlePath, "utf8");
+          cat << 'EOF' > sign_patch.js
+          const fs = require("fs");
+          const gradlePath = "build.gradle";
+          let gradle = fs.readFileSync(gradlePath, "utf8");
 
-            const signingBlock = `
-    signingConfigs {
-        woePersistent {
-            storeFile file("woe-release.jks")
-            storePassword "${process.env.KEYSTORE_PASSWORD}"
-            keyAlias "${process.env.KEY_ALIAS}"
-            keyPassword "${process.env.KEY_PASSWORD}"
-        }
-    }
-`;
+          const storePass = process.env.KEYSTORE_PASSWORD;
+          const keyAlias = process.env.KEY_ALIAS;
+          const keyPass = process.env.KEY_PASSWORD;
 
-            if (!gradle.includes("signingConfigs")) {
-              gradle = gradle.replace(/buildTypes\s*\{/, `${signingBlock}\n    buildTypes {`);
-            }
+          const signingBlock = [
+            "    signingConfigs {",
+            "        woePersistent {",
+            "            storeFile file(\"woe-release.jks\")",
+            "            storePassword \"" + storePass + "\"",
+            "            keyAlias \"" + keyAlias + "\"",
+            "            keyPassword \"" + keyPass + "\"",
+            "        }",
+            "    }"
+          ].join("\n");
 
-            gradle = gradle.replace(/debug\s*\{([\s\S]*?)\}/, (match, inner) => {
-              if (inner.includes("signingConfig")) return match;
-              return `debug {\n${inner}\n            signingConfig signingConfigs.woePersistent\n        }`;
-            });
+          if (!gradle.includes("signingConfigs")) {
+            gradle = gradle.replace(/buildTypes\s*\{/, signingBlock + "\n\n    buildTypes {");
+          }
 
-            gradle = gradle.replace(/release\s*\{([\s\S]*?)\}/, (match, inner) => {
-              if (inner.includes("signingConfig")) return match;
-              return `release {\n${inner}\n            signingConfig signingConfigs.woePersistent\n        }`;
-            });
+          gradle = gradle.replace(/debug\s*\{([\s\S]*?)\}/, function (match, inner) {
+            if (inner.includes("signingConfig")) return match;
+            return "debug {" + inner + "\n            signingConfig signingConfigs.woePersistent\n        }";
+          });
 
-            fs.writeFileSync(gradlePath, gradle, "utf8");
-          '
+          gradle = gradle.replace(/release\s*\{([\s\S]*?)\}/, function (match, inner) {
+            if (inner.includes("signingConfig")) return match;
+            return "release {" + inner + "\n            signingConfig signingConfigs.woePersistent\n        }";
+          });
+
+          fs.writeFileSync(gradlePath, gradle, "utf8");
+          EOF
+
+          node sign_patch.js
+          rm -f sign_patch.js
+
 
       - name: Setup Gradle 8.13
         uses: gradle/actions/setup-gradle@v3
