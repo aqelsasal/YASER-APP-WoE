@@ -89,24 +89,67 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Create Consistent Debug Keystore
+      - name: Configure Persistent Keystore Signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cd ${{ env.TARGET_DIR }}/android/app
-          if [ ! -f "debug.keystore" ]; then
-            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=World of Elites,O=World of Elites,C=YE"
-          fi
+
+          # فك تشفير ملف Keystore الثابت من Secret
+          echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > woe-release.jks
+
+          # التحقق من صحة ملف Keystore
+          keytool -list -keystore woe-release.jks -storepass "$KEYSTORE_PASSWORD" > /dev/null
+
+          # تحديث build.gradle لاستخدام المفتاح الثابت في debug و release
+          node -e '
+            const fs = require("fs");
+            const gradlePath = "build.gradle";
+            let gradle = fs.readFileSync(gradlePath, "utf8");
+
+            const signingBlock = `
+    signingConfigs {
+        woePersistent {
+            storeFile file("woe-release.jks")
+            storePassword "${process.env.KEYSTORE_PASSWORD}"
+            keyAlias "${process.env.KEY_ALIAS}"
+            keyPassword "${process.env.KEY_PASSWORD}"
+        }
+    }
+`;
+
+            if (!gradle.includes("signingConfigs")) {
+              gradle = gradle.replace(/buildTypes\s*\{/, `${signingBlock}\n    buildTypes {`);
+            }
+
+            gradle = gradle.replace(/debug\s*\{([\s\S]*?)\}/, (match, inner) => {
+              if (inner.includes("signingConfig")) return match;
+              return `debug {\n${inner}\n            signingConfig signingConfigs.woePersistent\n        }`;
+            });
+
+            gradle = gradle.replace(/release\s*\{([\s\S]*?)\}/, (match, inner) => {
+              if (inner.includes("signingConfig")) return match;
+              return `release {\n${inner}\n            signingConfig signingConfigs.woePersistent\n        }`;
+            });
+
+            fs.writeFileSync(gradlePath, gradle, "utf8");
+          '
+
       - name: Setup Gradle 8.13
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.13'
-          cache-disabled: true
+          cache-disabled: false
 
       - name: Clean Build Debug APK
         run: |
           cd ${{ env.TARGET_DIR }}/android
           gradle wrapper --gradle-version 8.13 --distribution-type all
           chmod +x gradlew
-          ./gradlew clean assembleDebug --refresh-dependencies --no-daemon --no-parallel -Dorg.gradle.jvmargs="-Xmx3072m"
+          ./gradlew clean assembleDebug --no-daemon --no-parallel -Dorg.gradle.jvmargs="-Xmx3072m"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
