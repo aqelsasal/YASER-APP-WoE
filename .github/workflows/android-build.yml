@@ -101,7 +101,7 @@ jobs:
           echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > woe-release.jks
           keytool -list -keystore woe-release.jks -storepass "$KEYSTORE_PASSWORD" > /dev/null
 
-          cat << 'EOF' > sign_patch.js
+          cat << 'EOF' > sign_patch.cjs
           const fs = require("fs");
           const gradlePath = "build.gradle";
           let gradle = fs.readFileSync(gradlePath, "utf8");
@@ -138,9 +138,8 @@ jobs:
           fs.writeFileSync(gradlePath, gradle, "utf8");
           EOF
 
-          node sign_patch.js
-          rm -f sign_patch.js
-
+          node sign_patch.cjs
+          rm -f sign_patch.cjs
 
       - name: Setup Gradle 8.13
         uses: gradle/actions/setup-gradle@v3
