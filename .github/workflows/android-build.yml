@@ -15,6 +15,17 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Generate Keystore Base64 Once
+        run: |
+          keytool -genkeypair -v -keystore /tmp/woe-release.jks -alias woe_key \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass WOE2026StorePass -keypass WOE2026KeyPass \
+            -dname "CN=World of Elites, OU=IT, O=World of Elites, L=Sanaa, C=YE"
+          echo "=== COPY THIS BASE64 STRING START ==="
+          base64 -w 0 /tmp/woe-release.jks
+          echo ""
+          echo "=== COPY THIS BASE64 STRING END ==="
+
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
