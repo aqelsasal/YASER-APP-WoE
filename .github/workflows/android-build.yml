@@ -89,7 +89,7 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Configure Persistent Keystore Signing
+     - name: Configure Persistent Keystore Signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -121,21 +121,26 @@ jobs:
             "    }"
           ].join("\n");
 
-          if (!gradle.includes("signingConfigs")) {
-            gradle = gradle.replace(/buildTypes\s*\{/, signingBlock + "\n\n    buildTypes {");
+          if (!gradle.includes("woePersistent")) {
+            if (/buildTypes\s*\{/.test(gradle)) {
+              gradle = gradle.replace(/buildTypes\s*\{/, signingBlock + "\n\n    buildTypes {");
+            } else {
+              gradle = gradle.replace(/android\s*\{/, "android {\n" + signingBlock);
+            }
           }
 
-          gradle = gradle.replace(/debug\s*\{([\s\S]*?)\}/, function (match, inner) {
-            if (inner.includes("signingConfig")) return match;
-            return "debug {" + inner + "\n            signingConfig signingConfigs.woePersistent\n        }";
-          });
+          gradle = gradle.replace(/signingConfig\s+signingConfigs\.\w+/g, "signingConfig signingConfigs.woePersistent");
 
-          gradle = gradle.replace(/release\s*\{([\s\S]*?)\}/, function (match, inner) {
-            if (inner.includes("signingConfig")) return match;
-            return "release {" + inner + "\n            signingConfig signingConfigs.woePersistent\n        }";
-          });
+          if (/debug\s*\{/.test(gradle) && !/debug\s*\{[\s\S]*?signingConfig\s+signingConfigs\.woePersistent/.test(gradle)) {
+            gradle = gradle.replace(/debug\s*\{/, "debug {\n            signingConfig signingConfigs.woePersistent");
+          }
+
+          if (/release\s*\{/.test(gradle) && !/release\s*\{[\s\S]*?signingConfig\s+signingConfigs\.woePersistent/.test(gradle)) {
+            gradle = gradle.replace(/release\s*\{/, "release {\n            signingConfig signingConfigs.woePersistent");
+          }
 
           fs.writeFileSync(gradlePath, gradle, "utf8");
+          console.log("Applied woePersistent signingConfig successfully.");
           EOF
 
           node sign_patch.cjs
