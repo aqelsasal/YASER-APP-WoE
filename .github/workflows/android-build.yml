@@ -89,7 +89,7 @@ jobs:
           fi
           npx cap sync android
 
-     - name: Configure Persistent Keystore Signing
+      - name: Configure Persistent Keystore Signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
